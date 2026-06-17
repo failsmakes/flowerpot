@@ -1,7 +1,11 @@
 #pragma once
+// ESPAsyncWebServer.h BURAYA include edilmiyor — enum çakışması yaratır.
+// Sadece WebManager.cpp içinde include edilir.
 #include <Arduino.h>
-#include <ESPAsyncWebServer.h>
 #include "NotifyManager.h"
+
+// Forward declaration — tam tip .cpp'de bilinir
+class AsyncWebServer;
 
 struct SensorData {
     uint8_t soilPercent;
@@ -19,8 +23,9 @@ public:
     static void updateSensorData(const SensorData& data);
 
 private:
-    static AsyncWebServer _server;
-    static SensorData     _data;
+    // Pointer kullanıyoruz — tam tip .cpp'de
+    static AsyncWebServer* _server;
+    static SensorData      _data;
 
     static void   _setupRoutes();
     static String _buildStatusJson();

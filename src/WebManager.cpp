@@ -1,15 +1,27 @@
+// ESPAsyncWebServer ÖNCE include edilmeli — WiFiManager'dan gelen
+// ESP8266WebServer.h ile HTTP_GET/POST enum çakışmasını önler.
+#include <ESPAsyncWebServer.h>
 #include "WebManager.h"
 #include "ConfigManager.h"
+#include "WiFiSetup.h"
 #include "WateringController.h"
 #include "AnalogManager.h"
 #include <ArduinoJson.h>
 
-AsyncWebServer WebManager::_server(80);
-SensorData     WebManager::_data = {50, 100, 7.4f, 80, -60, false, true};
+// main.cpp'deki global sensör değişkenleri
+extern uint8_t g_soilPct;
+extern uint8_t g_waterPct;
+extern float   g_batV;
+extern uint8_t g_batPct;
+
+// Pointer — static tanımı
+AsyncWebServer* WebManager::_server = nullptr;
+SensorData      WebManager::_data   = {50, 100, 7.4f, 80, -60, false, true};
 
 void WebManager::begin() {
+    if (!_server) _server = new AsyncWebServer(80);
     _setupRoutes();
-    _server.begin();
+    _server->begin();
     Serial.println(F("[Web] HTTP sunucusu port 80'de başlatıldı."));
 }
 
@@ -387,6 +399,7 @@ input:checked+.sl:before{transform:translateX(18px);}
     <input type="text" id="dev-name" maxlength="31">
     <button class="btn grey" onclick="saveDevName()">💾 Kaydet</button>
     <button class="btn red"  onclick="if(confirm('Fabrika ayarlarına dön?')) factoryReset()" style="margin-top:4px">🔄 Fabrika Sıfırlama</button>
+    <button class="btn grey" onclick="if(confirm('WiFi bilgileri silinecek, kurulum portalı açılacak. Devam?')) wifiReset()" style="margin-top:4px">📡 WiFi Yeniden Kur</button>
   </div>
 </div>
 
@@ -643,6 +656,10 @@ async function factoryReset(){
   await fetch('/api/reset',{method:'POST'});
   alert('Fabrika ayarlarına dönüldü. Cihaz yeniden başlıyor...');
 }
+async function wifiReset(){
+  await fetch('/api/wifi/reset',{method:'POST'});
+  alert('WiFi bilgileri silindi. FlowerPot-XXXX ağına bağlanın.');
+}
 
 // ─── Yardımcı ────────────────────────────────────────────────
 async function postJson(url, body){
@@ -664,17 +681,17 @@ setInterval(fetchStatus, 2000);
 void WebManager::_setupRoutes() {
 
     // Ana sayfa
-    _server.on("/", HTTP_GET, [](AsyncWebServerRequest* req){
+    _server->on("/", HTTP_GET, [](AsyncWebServerRequest* req){
         req->send(200,"text/html", WebManager::_buildIndexHtml());
     });
 
     // GET /api/status
-    _server.on("/api/status", HTTP_GET, [](AsyncWebServerRequest* req){
+    _server->on("/api/status", HTTP_GET, [](AsyncWebServerRequest* req){
         req->send(200,"application/json", WebManager::_buildStatusJson());
     });
 
     // GET /api/cal — kalibrasyon mevcut değerleri
-    _server.on("/api/cal", HTTP_GET, [](AsyncWebServerRequest* req){
+    _server->on("/api/cal", HTTP_GET, [](AsyncWebServerRequest* req){
         Config& cfg = ConfigManager::cfg;
         JsonDocument doc;
         doc["soil_raw"]    = AnalogManager::readSoilRaw();
@@ -694,7 +711,7 @@ void WebManager::_setupRoutes() {
     });
 
     // GET /api/cal/raw — anlık ham ADC
-    _server.on("/api/cal/raw", HTTP_GET, [](AsyncWebServerRequest* req){
+    _server->on("/api/cal/raw", HTTP_GET, [](AsyncWebServerRequest* req){
         JsonDocument doc;
         doc["soil_raw"] = AnalogManager::readSoilRaw();
         doc["bat_raw"]  = AnalogManager::readBatteryRaw();
@@ -703,7 +720,7 @@ void WebManager::_setupRoutes() {
     });
 
     // GET /api/notify
-    _server.on("/api/notify", HTTP_GET, [](AsyncWebServerRequest* req){
+    _server->on("/api/notify", HTTP_GET, [](AsyncWebServerRequest* req){
         Config& cfg = ConfigManager::cfg;
         JsonDocument doc;
         doc["tg_en"]     = cfg.telegramEnabled;
@@ -725,7 +742,7 @@ void WebManager::_setupRoutes() {
     });
 
     // GET /api/sleep
-    _server.on("/api/sleep", HTTP_GET, [](AsyncWebServerRequest* req){
+    _server->on("/api/sleep", HTTP_GET, [](AsyncWebServerRequest* req){
         Config& cfg = ConfigManager::cfg;
         JsonDocument doc;
         doc["mode"]        = cfg.operatingMode;
@@ -739,16 +756,8 @@ void WebManager::_setupRoutes() {
 
     // ── POST handlers ─────────────────────────────────────────
 
-    auto bodyHandler = [](AsyncWebServerRequest* req,
-                          uint8_t* data, size_t len, size_t, size_t,
-                          std::function<void(JsonDocument&)> fn) {
-        JsonDocument doc;
-        if (!deserializeJson(doc, data, len)) fn(doc);
-        req->send(200,"application/json","{\"ok\":true}");
-    };
-
     // POST /api/config
-    _server.on("/api/config", HTTP_POST,
+    _server->on("/api/config", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -767,7 +776,7 @@ void WebManager::_setupRoutes() {
         });
 
     // POST /api/water
-    _server.on("/api/water", HTTP_POST,
+    _server->on("/api/water", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -779,7 +788,7 @@ void WebManager::_setupRoutes() {
         });
 
     // POST /api/auto
-    _server.on("/api/auto", HTTP_POST,
+    _server->on("/api/auto", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -790,7 +799,7 @@ void WebManager::_setupRoutes() {
         });
 
     // POST /api/cal/soil
-    _server.on("/api/cal/soil", HTTP_POST,
+    _server->on("/api/cal/soil", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -804,7 +813,7 @@ void WebManager::_setupRoutes() {
         });
 
     // POST /api/cal/battery
-    _server.on("/api/cal/battery", HTTP_POST,
+    _server->on("/api/cal/battery", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -817,7 +826,7 @@ void WebManager::_setupRoutes() {
         });
 
     // POST /api/cal/servo
-    _server.on("/api/cal/servo", HTTP_POST,
+    _server->on("/api/cal/servo", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -833,7 +842,7 @@ void WebManager::_setupRoutes() {
         });
 
     // POST /api/notify/telegram
-    _server.on("/api/notify/telegram", HTTP_POST,
+    _server->on("/api/notify/telegram", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -852,7 +861,7 @@ void WebManager::_setupRoutes() {
         });
 
     // POST /api/notify/whatsapp
-    _server.on("/api/notify/whatsapp", HTTP_POST,
+    _server->on("/api/notify/whatsapp", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -871,7 +880,7 @@ void WebManager::_setupRoutes() {
         });
 
     // POST /api/notify/alarm
-    _server.on("/api/notify/alarm", HTTP_POST,
+    _server->on("/api/notify/alarm", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -884,12 +893,9 @@ void WebManager::_setupRoutes() {
         });
 
     // GET /api/notify/test?ch=tg|wa
-    _server.on("/api/notify/test", HTTP_GET, [](AsyncWebServerRequest* req){
-        extern uint8_t g_soilPct; extern uint8_t g_waterPct;
-        extern float g_batV;      extern uint8_t g_batPct;
+    _server->on("/api/notify/test", HTTP_GET, [](AsyncWebServerRequest* req){
         NotifyPayload p = {g_soilPct, g_waterPct, g_batV, g_batPct};
         String ch = req->hasParam("ch") ? req->getParam("ch")->value() : "";
-        // Geçici olarak sadece istenen kanalı aç
         Config& cfg = ConfigManager::cfg;
         bool prevTg = cfg.telegramEnabled, prevWa = cfg.whatsappEnabled;
         if (ch == "tg") { cfg.telegramEnabled=true; cfg.whatsappEnabled=false; }
@@ -901,7 +907,7 @@ void WebManager::_setupRoutes() {
     });
 
     // POST /api/sleep
-    _server.on("/api/sleep", HTTP_POST,
+    _server->on("/api/sleep", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -916,7 +922,7 @@ void WebManager::_setupRoutes() {
         });
 
     // POST /api/device
-    _server.on("/api/device", HTTP_POST,
+    _server->on("/api/device", HTTP_POST,
         [](AsyncWebServerRequest* req){},
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t, size_t){
@@ -928,21 +934,30 @@ void WebManager::_setupRoutes() {
         });
 
     // POST /api/restart
-    _server.on("/api/restart", HTTP_POST, [](AsyncWebServerRequest* req){
+    _server->on("/api/restart", HTTP_POST, [](AsyncWebServerRequest* req){
         req->send(200,"application/json","{\"ok\":true}");
         delay(500);
         ESP.restart();
     });
 
-    // POST /api/reset
-    _server.on("/api/reset", HTTP_POST, [](AsyncWebServerRequest* req){
+    // POST /api/reset  — fabrika sıfırlaması
+    _server->on("/api/reset", HTTP_POST, [](AsyncWebServerRequest* req){
         req->send(200,"application/json","{\"ok\":true}");
         ConfigManager::reset();
+        WiFiSetup::clearCredentials();
         delay(500);
         ESP.restart();
     });
 
-    _server.onNotFound([](AsyncWebServerRequest* req){
+    // POST /api/wifi/reset  — sadece WiFi bilgilerini sil, AP portalı aç
+    _server->on("/api/wifi/reset", HTTP_POST, [](AsyncWebServerRequest* req){
+        req->send(200,"application/json","{\"ok\":true}");
+        WiFiSetup::clearCredentials();
+        delay(500);
+        ESP.restart();
+    });
+
+    _server->onNotFound([](AsyncWebServerRequest* req){
         req->send(404,"text/plain","Bulunamadi");
     });
 }

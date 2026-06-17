@@ -1,6 +1,7 @@
 #include "WateringController.h"
 #include "ConfigManager.h"
 #include "NotifyManager.h"
+#include "AnalogManager.h"   // PUMP_PIN, SERVO_PIN tanımları buradan gelir
 #include <Arduino.h>
 
 #ifdef ESP32

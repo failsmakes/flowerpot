@@ -1,5 +1,6 @@
 #include "WateringController.h"
 #include "ConfigManager.h"
+#include "NotifyManager.h"
 #include <Arduino.h>
 
 #ifdef ESP32
@@ -8,7 +9,6 @@
   #include <Servo.h>
 #endif
 
-// ─── Statik üyeler ─────────────────────────────────────────────
 Servo          WateringController::_servo;
 WateringState  WateringController::_state          = WateringState::IDLE;
 unsigned long  WateringController::_wateringStart  = 0;
@@ -18,10 +18,10 @@ bool           WateringController::_pumpActive     = false;
 uint8_t        WateringController::_soil    = 50;
 uint8_t        WateringController::_water   = 100;
 uint8_t        WateringController::_battery = 100;
+float          WateringController::_batV    = 7.4f;
 
-#define COOLDOWN_MS  60000UL   // Sulama sonrası 60sn bekleme
+#define COOLDOWN_MS  60000UL
 
-// ─── Begin ─────────────────────────────────────────────────────
 void WateringController::begin() {
     pinMode(PUMP_PIN, OUTPUT);
     digitalWrite(PUMP_PIN, LOW);
@@ -35,17 +35,14 @@ void WateringController::begin() {
     Serial.println(F("[Watering] Başlatıldı."));
 }
 
-// ─── Loop ──────────────────────────────────────────────────────
 void WateringController::loop() {
     Config& cfg = ConfigManager::cfg;
     unsigned long now = millis();
 
     switch (_state) {
         case WateringState::IDLE:
-            // Otomatik sulama kontrolü
             if (!cfg.autoWateringEnabled) break;
             if (_soil < cfg.minMoisture) {
-                // Güvenlik kontrolleri
                 if (_battery < cfg.minBatteryPercent) {
                     Serial.println(F("[Watering] Batarya düşük, sulama engellendi."));
                     break;
@@ -59,11 +56,9 @@ void WateringController::loop() {
             break;
 
         case WateringState::WATERING:
-            // Süre doldu mu?
             if (now - _wateringStart >= _wateringDurationMs) {
                 stopWatering();
             }
-            // Maksimum güvenlik süresi
             if (now - _wateringStart >= (unsigned long)cfg.maxWateringDurationSec * 1000UL) {
                 Serial.println(F("[Watering] Maks süre aşıldı, zorla durduruluyor!"));
                 stopWatering();
@@ -79,7 +74,6 @@ void WateringController::loop() {
     }
 }
 
-// ─── Sulama başlat ─────────────────────────────────────────────
 void WateringController::startWatering(uint16_t durationSec) {
     if (_state == WateringState::WATERING) return;
 
@@ -95,9 +89,12 @@ void WateringController::startWatering(uint16_t durationSec) {
     if (cfg.servoEnabled) _servoOpen();
 
     Serial.printf("[Watering] Sulama başladı, süre: %u sn\n", dur);
+
+    // Bildirim
+    NotifyPayload p = {_soil, _water, _batV, _battery};
+    NotifyManager::send(NotifyEvent::PUMP_ON, p);
 }
 
-// ─── Sulama durdur ─────────────────────────────────────────────
 void WateringController::stopWatering() {
     Config& cfg = ConfigManager::cfg;
 
@@ -107,9 +104,12 @@ void WateringController::stopWatering() {
     _cooldownEnd = millis() + COOLDOWN_MS;
     _state = WateringState::COOLDOWN;
     Serial.println(F("[Watering] Sulama bitti, bekleme başladı."));
+
+    // Bildirim
+    NotifyPayload p = {_soil, _water, _batV, _battery};
+    NotifyManager::send(NotifyEvent::PUMP_OFF, p);
 }
 
-// ─── Yardımcı ──────────────────────────────────────────────────
 bool WateringController::isPumping() {
     return _pumpActive;
 }
@@ -118,10 +118,12 @@ WateringState WateringController::getState() {
     return _state;
 }
 
-void WateringController::setSensorValues(uint8_t soilPct, uint8_t waterPct, uint8_t batPct) {
+void WateringController::setSensorValues(uint8_t soilPct, uint8_t waterPct,
+                                          uint8_t batPct, float batV) {
     _soil    = soilPct;
     _water   = waterPct;
     _battery = batPct;
+    _batV    = batV;
 }
 
 void WateringController::_pumpOn() {

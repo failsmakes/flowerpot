@@ -1,11 +1,7 @@
 #pragma once
 #include <Arduino.h>
-
-#ifdef ESP8266
-  #include <ESPAsyncWebServer.h>
-#else
-  #include <ESPAsyncWebServer.h>
-#endif
+#include <ESPAsyncWebServer.h>
+#include "NotifyManager.h"
 
 struct SensorData {
     uint8_t soilPercent;
@@ -26,7 +22,7 @@ private:
     static AsyncWebServer _server;
     static SensorData     _data;
 
-    static void _setupRoutes();
+    static void   _setupRoutes();
     static String _buildStatusJson();
     static String _buildIndexHtml();
 };
